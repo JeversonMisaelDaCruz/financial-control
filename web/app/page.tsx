@@ -13,13 +13,18 @@ import {
   Repeat2,
   Settings2,
   TrendingUp,
+  Target,
   Wallet,
 } from "lucide-react";
 import { CashflowChart, ConfirmModal, ScopeModal, SummaryCard, TransactionForm, TransactionTable } from "./components";
 import type { Category, ConfirmState, Dashboard, Origin, Recurrence, RecurrencePayload, ScopeAction, Transaction, TransactionFilters, TransactionFormState } from "./types";
+import { api } from "./api";
+import { RecurrenceEditor } from "./recurrence-editor";
+import { PlanningView } from "./planning";
+import { ReportsView } from "./reports";
 import { centsToInput, classLabel, currentDate, currentMonth, formatCents, monthLabel, parseBRLInput, typeLabel } from "./format";
 
-type View = "overview" | "transactions" | "recurrences" | "settings";
+type View = "overview" | "transactions" | "recurrences" | "planning" | "reports" | "settings";
 
 const emptyFilters: TransactionFilters = {
   search: "",
@@ -34,6 +39,8 @@ const viewTitles: Record<View, { title: string; description: string }> = {
   overview: { title: "Visão geral", description: "Acompanhe o que entrou, o que saiu e o que vem pela frente." },
   transactions: { title: "Lançamentos", description: "Consulte, filtre e atualize suas movimentações financeiras." },
   recurrences: { title: "Recorrências", description: "Gerencie os modelos que alimentam suas receitas e despesas fixas." },
+  planning: { title: "Planejamento", description: "Defina limites de gastos e metas de economia para o mês." },
+  reports: { title: "Relatórios", description: "Analise a evolução, as despesas e a comparação entre CPF e CNPJ." },
   settings: { title: "Configurações", description: "Organize categorias e saldos iniciais de CPF e CNPJ." },
 };
 
@@ -49,36 +56,6 @@ function defaultForm(type = "income", recurrence = false): TransactionFormState 
     recurrence,
     end_month: "",
   };
-}
-
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, {
-    ...init,
-    headers: {
-      ...(init?.body ? { "Content-Type": "application/json" } : {}),
-      ...(init?.headers ?? {}),
-    },
-  });
-  if (response.status === 204) {
-    return undefined as T;
-  }
-  const text = await response.text();
-  let payload: unknown = null;
-  if (text) {
-    try {
-      payload = JSON.parse(text);
-    } catch {
-      payload = text;
-    }
-  }
-  if (!response.ok) {
-    const errors = typeof payload === "object" && payload !== null && "errors" in payload
-      ? (payload as { errors?: Record<string, string> }).errors
-      : undefined;
-    const detail = errors ? Object.entries(errors).map(([field, message]) => `${field}: ${message}`).join(" ") : String(payload ?? `Erro ${response.status}`);
-    throw new Error(detail);
-  }
-  return payload as T;
 }
 
 function errorMessage(error: unknown): string {
@@ -110,6 +87,8 @@ export default function Home() {
   const [scopeAction, setScopeAction] = useState<ScopeAction | null>(null);
   const [scopeChoice, setScopeChoice] = useState("current");
   const [confirming, setConfirming] = useState<ConfirmState | null>(null);
+  const [recurrenceEditor, setRecurrenceEditor] = useState<{ recurrence: Recurrence | null } | null>(null);
+  const [dataVersion, setDataVersion] = useState(0);
   const requestVersion = useRef(0);
 
   useEffect(() => {
@@ -181,6 +160,7 @@ export default function Home() {
 
   async function refreshAll() {
     await Promise.all([loadStatic(), load()]);
+    setDataVersion((current) => current + 1);
   }
 
   useEffect(() => {
@@ -447,6 +427,22 @@ export default function Home() {
     }
   }
 
+  async function toggleRecurrence(recurrence: Recurrence) {
+    setBusy(true);
+    try {
+      await api(`/api/recurrences/${recurrence.id}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ active: !recurrence.active }),
+      });
+      setMessage(recurrence.active ? "Recorrência pausada." : "Recorrência reativada.");
+      await refreshAll();
+    } catch (toggleError) {
+      setError(errorMessage(toggleError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function showFixedTransactions(recurrenceID: string) {
     setSearchInput("");
     setFilters({ ...emptyFilters, class: "fixed", recurrence_id: recurrenceID });
@@ -474,6 +470,12 @@ export default function Home() {
           <button className={activeView === "recurrences" ? "nav-item active" : "nav-item"} onClick={() => selectView("recurrences")}>
             <Repeat2 size={18} /><span>Recorrências</span>
             <span className="nav-count">{recurrences.length}</span>
+          </button>
+          <button className={activeView === "planning" ? "nav-item active" : "nav-item"} onClick={() => selectView("planning")}>
+            <Target size={18} /><span>Planejamento</span>
+          </button>
+          <button className={activeView === "reports" ? "nav-item active" : "nav-item"} onClick={() => selectView("reports")}>
+            <BarChart3 size={18} /><span>Relatórios</span>
           </button>
           <button className={activeView === "settings" ? "nav-item active" : "nav-item"} onClick={() => selectView("settings")}>
             <Settings2 size={18} /><span>Configurações</span>
@@ -606,7 +608,7 @@ export default function Home() {
                       <p className="section-eyebrow">Modelos mensais</p>
                       <h2>{visibleRecurrences.length} recorrências</h2>
                     </div>
-                    <button className="primary" onClick={() => startNew("income", true)} disabled={busy}><Plus size={16} />Nova recorrência</button>
+                    <button className="primary" onClick={() => setRecurrenceEditor({ recurrence: null })} disabled={busy}><Plus size={16} />Nova recorrência</button>
                   </div>
                   {visibleRecurrences.length === 0 ? (
                     <div className="empty-state">Nenhuma recorrência cadastrada. Crie uma para automatizar seus lançamentos fixos.</div>
@@ -624,7 +626,7 @@ export default function Home() {
                               <td data-label="Valor">{formatCents(recurrence.expected_amount_cents)}</td>
                               <td data-label="Início">{monthLabel(recurrence.start_month)}</td>
                               <td data-label="Situação"><span className={recurrence.active ? "badge realized" : "badge pending"}>{recurrence.active ? "Ativa" : "Inativa"}</span></td>
-                              <td className="row-actions"><button onClick={() => showFixedTransactions(recurrence.id)}>Ver ocorrências</button></td>
+                              <td className="row-actions"><button onClick={() => showFixedTransactions(recurrence.id)}>Ver ocorrências</button><button onClick={() => setRecurrenceEditor({ recurrence })}>Editar</button><button onClick={() => toggleRecurrence(recurrence)} disabled={busy}>{recurrence.active ? "Pausar" : "Reativar"}</button></td>
                             </tr>
                           ))}
                         </tbody>
@@ -634,6 +636,8 @@ export default function Home() {
                 </section>
               )}
 
+              {activeView === "planning" && <PlanningView month={month} origin={origin} categories={categories} onChanged={refreshAll} refreshKey={dataVersion} />}
+              {activeView === "reports" && <ReportsView month={month} origin={origin} refreshKey={dataVersion} />}
               {activeView === "settings" && (
                 <div className="settings-grid">
                   <section className="panel">
@@ -702,6 +706,15 @@ export default function Home() {
       )}
       {scopeAction && <ScopeModal action={scopeAction} choice={scopeChoice} setChoice={setScopeChoice} busy={busy} onSubmit={submitScopeAction} onCancel={() => setScopeAction(null)} />}
       {confirming && <ConfirmModal state={confirming} setState={setConfirming} busy={busy} onSubmit={submitConfirm} onCancel={() => setConfirming(null)} />}
+      {recurrenceEditor && (
+        <RecurrenceEditor
+          key={recurrenceEditor.recurrence?.id ?? "new"}
+          recurrence={recurrenceEditor.recurrence}
+          categories={categories}
+          onClose={() => setRecurrenceEditor(null)}
+          onSaved={refreshAll}
+        />
+      )}
     </div>
   );
 }

@@ -46,6 +46,10 @@ export function monthLabel(month: string): string {
   return formatted.charAt(0).toUpperCase() + formatted.slice(1);
 }
 
+export function formatPercent(value: number): string {
+  return `${new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(value)}%`;
+}
+
 export function formatDateBR(value: string): string {
   if (!value) {
     return "";

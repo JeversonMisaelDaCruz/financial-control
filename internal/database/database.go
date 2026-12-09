@@ -77,8 +77,36 @@ INSERT INTO schema_migrations (id, applied_at)
 VALUES (1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 ON CONFLICT (id) DO NOTHING;
 
+CREATE TABLE IF NOT EXISTS budgets (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	month TEXT NOT NULL,
+	category_id INTEGER NOT NULL REFERENCES categories(id),
+	origin_code TEXT NOT NULL CHECK (origin_code IN ('all', 'cpf', 'cnpj')),
+	limit_cents INTEGER NOT NULL CHECK (limit_cents > 0),
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL,
+	UNIQUE (month, category_id, origin_code)
+);
+
+CREATE TABLE IF NOT EXISTS savings_goals (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	month TEXT NOT NULL,
+	origin_code TEXT NOT NULL CHECK (origin_code IN ('all', 'cpf', 'cnpj')),
+	target_cents INTEGER NOT NULL CHECK (target_cents > 0),
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL,
+	UNIQUE (month, origin_code)
+);
+
+CREATE INDEX IF NOT EXISTS idx_budgets_month_origin ON budgets(month, origin_code, category_id);
+CREATE INDEX IF NOT EXISTS idx_goals_month_origin ON savings_goals(month, origin_code);
+
 INSERT INTO schema_migrations (id, applied_at)
 VALUES (2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO schema_migrations (id, applied_at)
+VALUES (3, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 ON CONFLICT (id) DO NOTHING;
 `
 

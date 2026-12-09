@@ -13,6 +13,8 @@ import (
 	"financial-control/internal/dashboard"
 	"financial-control/internal/database"
 	"financial-control/internal/httpapi"
+	"financial-control/internal/planning"
+	"financial-control/internal/reports"
 	"financial-control/internal/transactions"
 )
 
@@ -28,7 +30,7 @@ func main() {
 	if err := store.EnsureRecurrences(context.Background()); err != nil {
 		log.Fatalf("falha ao preparar recorrências: %v", err)
 	}
-	router := httpapi.NewRouter(store, dashboard.NewStore(db))
+	router := httpapi.NewRouter(store, dashboard.NewStore(db), planning.NewStore(db), reports.NewStore(db))
 
 	server := &http.Server{
 		Addr:    cfg.Addr,

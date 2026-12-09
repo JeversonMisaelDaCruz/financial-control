@@ -1012,3 +1012,385 @@ select:focus {
     grid-template-columns: 1fr;
   }
 }
+
+.recurrence-preview {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  margin-top: 18px;
+  padding: 14px;
+}
+
+.recurrence-preview h3 {
+  font-size: 0.9rem;
+  margin: 0 0 10px;
+}
+
+.recurrence-preview p {
+  color: var(--muted);
+  margin: 0;
+}
+
+.recurrence-preview ul {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.recurrence-preview li {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 0;
+}
+
+.duplicate-warning {
+  background: var(--warning-soft);
+  border: 1px solid #f0d89a;
+  border-radius: 11px;
+  margin-top: 16px;
+  padding: 14px;
+}
+
+.duplicate-warning p,
+.duplicate-warning li {
+  font-size: 0.84rem;
+}
+
+.duplicate-warning .actions {
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.planning-layout {
+  align-items: start;
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 1.6fr) minmax(300px, 0.7fr);
+}
+
+.planning-form {
+  align-items: end;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  margin-bottom: 18px;
+}
+
+.form-action {
+  align-self: end;
+}
+
+.budget-grid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.budget-card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
+}
+
+.budget-card.attention {
+  border-color: #ecd28a;
+}
+
+.budget-card.exceeded {
+  border-color: #f0aab1;
+}
+
+.budget-heading,
+.budget-values,
+.budget-footer {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+}
+
+.budget-heading > div:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.budget-heading span,
+.budget-footer {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.budget-values {
+  align-items: baseline;
+  justify-content: flex-start;
+  margin: 18px 0 10px;
+}
+
+.budget-values strong {
+  font-size: 1.35rem;
+}
+
+.budget-values span {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.progress-track {
+  background: #edf0f5;
+  border-radius: 999px;
+  height: 7px;
+  overflow: hidden;
+}
+
+.progress-fill {
+  background: var(--primary);
+  border-radius: inherit;
+  height: 100%;
+  transition: width 0.25s ease;
+}
+
+.budget-card.attention .progress-fill {
+  background: var(--warning);
+}
+
+.budget-card.exceeded .progress-fill {
+  background: var(--danger);
+}
+
+.progress-fill.goal {
+  background: var(--success);
+}
+
+.budget-footer {
+  margin-top: 8px;
+}
+
+.budget-status {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  margin-top: 12px;
+}
+
+.budget-status.attention {
+  color: var(--warning);
+}
+
+.budget-status.exceeded {
+  color: var(--danger);
+}
+
+.goal-panel > label {
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  font-size: 0.8rem;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.goal-result {
+  margin-top: 20px;
+}
+
+.goal-values {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.goal-values span {
+  color: var(--muted);
+}
+
+.goal-achieved {
+  color: var(--success);
+  font-weight: 700;
+}
+
+.report-header {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+}
+
+.report-header h2 {
+  margin: 0;
+}
+
+.report-bars {
+  align-items: end;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  min-height: 230px;
+}
+
+.report-bar-group {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.report-bar-pair {
+  align-items: end;
+  display: flex;
+  gap: 4px;
+  height: 160px;
+  width: 100%;
+  justify-content: center;
+}
+
+.report-bar {
+  border-radius: 4px 4px 0 0;
+  min-height: 2px;
+  width: 14px;
+}
+
+.report-bar.income {
+  background: var(--success);
+}
+
+.report-bar.expense {
+  background: var(--danger);
+}
+
+.report-bar-group > span {
+  color: var(--muted);
+  font-size: 0.7rem;
+}
+
+.report-bar-group > strong {
+  font-size: 0.65rem;
+  white-space: nowrap;
+}
+
+.report-grid {
+  align-items: start;
+  display: grid;
+  gap: 18px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.expense-ranking {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.expense-ranking li {
+  align-items: center;
+  border-bottom: 1px solid #eef1f5;
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+  padding: 12px 0;
+}
+
+.expense-ranking li:last-child {
+  border-bottom: 0;
+}
+
+.expense-ranking li > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.expense-ranking li > div span {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.expense-ranking li > strong {
+  white-space: nowrap;
+}
+
+.category-report {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.category-report-row > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.category-report-row span {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.comparison-grid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.comparison-card {
+  background: #fafbfc;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
+}
+
+.comparison-card h3 {
+  margin: 0 0 10px;
+}
+
+.comparison-card dl {
+  margin: 0;
+}
+
+.comparison-card dl > div {
+  display: flex;
+  justify-content: space-between;
+  padding: 8px 0;
+}
+
+.comparison-card dt {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.comparison-card dd {
+  font-weight: 700;
+  margin: 0;
+}
+
+@media (max-width: 1200px) {
+  .planning-layout,
+  .report-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 680px) {
+  .planning-form,
+  .budget-grid,
+  .comparison-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .report-header {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .report-bars {
+    overflow-x: auto;
+  }
+
+  .report-bar-group > strong {
+    font-size: 0.58rem;
+  }
+}

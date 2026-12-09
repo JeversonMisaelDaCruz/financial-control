@@ -128,12 +128,6 @@ export function TransactionForm({ form, categories, editing, busy, onChange, onS
             <option value="realized">Realizado</option>
           </select>
         </label>
-        {!editing && (
-          <label className="checkbox-label">
-            <input type="checkbox" checked={form.recurrence} onChange={(event) => onChange({ recurrence: event.target.checked })} />
-            Recorrência mensal fixa
-          </label>
-        )}
         {form.recurrence && !editing && (
           <label>
             Mês final opcional

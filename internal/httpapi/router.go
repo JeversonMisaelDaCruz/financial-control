@@ -7,8 +7,12 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
+	"financial-control/internal/csvsafe"
 	"financial-control/internal/dashboard"
+	"financial-control/internal/planning"
+	"financial-control/internal/reports"
 	"financial-control/internal/transactions"
 	"github.com/gin-gonic/gin"
 )
@@ -68,7 +72,11 @@ type recurrenceDeleteRequest struct {
 	FromTransactionID string `json:"from_transaction_id"`
 }
 
-func NewRouter(store *transactions.Store, dashboardStore *dashboard.Store) *gin.Engine {
+type recurrenceStatusRequest struct {
+	Active bool `json:"active"`
+}
+
+func NewRouter(store *transactions.Store, dashboardStore *dashboard.Store, planningStore *planning.Store, reportsStore *reports.Store) *gin.Engine {
 	router := gin.Default()
 	api := router.Group("/api")
 	{
@@ -86,9 +94,20 @@ func NewRouter(store *transactions.Store, dashboardStore *dashboard.Store) *gin.
 		api.POST("/transactions/:id/confirm", confirmTransaction(store))
 		api.GET("/recurrences", listRecurrences(store))
 		api.POST("/recurrences", createRecurrence(store))
+		api.POST("/recurrences/preview", previewRecurrences(store))
+		api.POST("/recurrences/check-duplicate", checkDuplicateRecurrences(store))
+		api.PATCH("/recurrences/:id/status", updateRecurrenceStatus(store))
+		api.PUT("/recurrences/:id", updateRecurrenceModel(store))
 		api.PATCH("/recurrences/:id", updateRecurrence(store))
 		api.DELETE("/recurrences/:id", deleteRecurrence(store))
 		api.GET("/dashboard", getDashboard(dashboardStore))
+		api.POST("/budgets", createBudget(planningStore))
+		api.PUT("/budgets/:id", updateBudget(planningStore))
+		api.DELETE("/budgets/:id", deleteBudget(planningStore))
+		api.PUT("/savings-goals", upsertGoal(planningStore))
+		api.GET("/planning", getPlanning(planningStore))
+		api.GET("/reports", getReports(reportsStore))
+		api.GET("/reports.csv", exportReportsCSV(reportsStore))
 	}
 	serveStatic(router)
 	return router
@@ -491,9 +510,193 @@ func optionalString(value *string) string {
 }
 
 func spreadsheetSafe(value string) string {
-	trimmed := strings.TrimLeft(value, " \t\r\n")
-	if trimmed != "" && strings.ContainsRune("=+-@", rune(trimmed[0])) {
-		return "'" + value
+	return csvsafe.Text(value)
+}
+
+func createBudget(store *planning.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var request planning.BudgetInput
+		if err := c.ShouldBindJSON(&request); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"errors": gin.H{"body": "JSON inválido"}})
+			return
+		}
+		budget, err := store.CreateBudget(c.Request.Context(), request)
+		if err != nil {
+			writePlanningError(c, err)
+			return
+		}
+		c.JSON(http.StatusCreated, budget)
 	}
-	return value
+}
+
+func updateBudget(store *planning.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+		if err != nil || id <= 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"errors": gin.H{"id": "é inválido"}})
+			return
+		}
+		var request planning.BudgetInput
+		if err := c.ShouldBindJSON(&request); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"errors": gin.H{"body": "JSON inválido"}})
+			return
+		}
+		budget, err := store.UpdateBudget(c.Request.Context(), id, request)
+		if err != nil {
+			writePlanningError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, budget)
+	}
+}
+
+func deleteBudget(store *planning.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+		if err != nil || id <= 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"errors": gin.H{"id": "é inválido"}})
+			return
+		}
+		if err := store.DeleteBudget(c.Request.Context(), id); err != nil {
+			writePlanningError(c, err)
+			return
+		}
+		c.Status(http.StatusNoContent)
+	}
+}
+
+func upsertGoal(store *planning.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var request planning.GoalInput
+		if err := c.ShouldBindJSON(&request); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"errors": gin.H{"body": "JSON inválido"}})
+			return
+		}
+		goal, err := store.UpsertGoal(c.Request.Context(), request)
+		if err != nil {
+			writePlanningError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, goal)
+	}
+}
+
+func writePlanningError(c *gin.Context, err error) {
+	var fieldErrors planning.FieldErrors
+	switch {
+	case errors.As(err, &fieldErrors):
+		c.JSON(http.StatusBadRequest, gin.H{"errors": fieldErrors})
+	case errors.Is(err, planning.ErrNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"errors": gin.H{"id": "não encontrado"}})
+	default:
+		writeInternalError(c, err)
+	}
+}
+
+func previewRecurrences(store *transactions.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var request recurrenceRequest
+		if err := c.ShouldBindJSON(&request); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"errors": gin.H{"body": "JSON inválido"}})
+			return
+		}
+		items, err := store.PreviewRecurrences(c.Request.Context(), toRecurrenceInput(request))
+		if err != nil {
+			writeStoreError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, items)
+	}
+}
+
+func checkDuplicateRecurrences(store *transactions.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var request recurrenceRequest
+		if err := c.ShouldBindJSON(&request); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"errors": gin.H{"body": "JSON inválido"}})
+			return
+		}
+		items, err := store.FindDuplicateRecurrences(c.Request.Context(), toRecurrenceInput(request))
+		if err != nil {
+			writeStoreError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, items)
+	}
+}
+
+func updateRecurrenceStatus(store *transactions.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var request recurrenceStatusRequest
+		if err := c.ShouldBindJSON(&request); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"errors": gin.H{"body": "JSON inválido"}})
+			return
+		}
+		recurrence, err := store.SetRecurrenceActive(c.Request.Context(), c.Param("id"), request.Active)
+		if err != nil {
+			writeStoreError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, recurrence)
+	}
+}
+
+func updateRecurrenceModel(store *transactions.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var request recurrenceRequest
+		if err := c.ShouldBindJSON(&request); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"errors": gin.H{"body": "JSON inválido"}})
+			return
+		}
+		recurrence, err := store.UpdateRecurrenceModel(c.Request.Context(), c.Param("id"), toRecurrenceInput(request))
+		if err != nil {
+			writeStoreError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, recurrence)
+	}
+}
+
+func getPlanning(store *planning.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		month := c.Query("month")
+		if month == "" {
+			month = time.Now().Format("2006-01")
+		}
+		result, err := store.GetPlanning(c.Request.Context(), month, c.Query("origin"))
+		if err != nil {
+			writePlanningError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, result)
+	}
+}
+
+func getReports(store *reports.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		month := c.Query("month")
+		if month == "" {
+			month = time.Now().Format("2006-01")
+		}
+		report, err := store.Get(c.Request.Context(), month, c.Query("origin"))
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"errors": gin.H{"query": err.Error()}})
+			return
+		}
+		c.JSON(http.StatusOK, report)
+	}
+}
+
+func exportReportsCSV(store *reports.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		month := c.Query("month")
+		if month == "" {
+			month = time.Now().Format("2006-01")
+		}
+		c.Header("Content-Type", "text/csv; charset=utf-8")
+		c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="relatorio-%s.csv"`, month))
+		if err := store.WriteCSV(c.Request.Context(), month, c.Query("origin"), c.Writer); err != nil {
+			writeInternalError(c, err)
+		}
+	}
 }

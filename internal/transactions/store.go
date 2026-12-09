@@ -956,3 +956,213 @@ func clampedDate(monthValue string, day int) string {
 	}
 	return time.Date(year, monthTime, day, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
 }
+
+type RecurrencePreviewItem struct {
+	Date        string `json:"date"`
+	AmountCents int64  `json:"amount_cents"`
+}
+
+func (s *Store) SetRecurrenceActive(ctx context.Context, id string, active bool) (Recurrence, error) {
+	recurrence, err := s.GetRecurrence(ctx, id)
+	if err != nil {
+		return Recurrence{}, err
+	}
+	if recurrence.Active == active {
+		return recurrence, nil
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Recurrence{}, fmt.Errorf("iniciar alteração de recorrência: %w", err)
+	}
+	defer tx.Rollback()
+
+	if !active {
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM transactions
+			WHERE recurrence_id = ? AND status = 'pending' AND recurrence_month >= ?`, id, currentMonth()); err != nil {
+			return Recurrence{}, fmt.Errorf("remover projeções da recorrência pausada: %w", err)
+		}
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE recurrence_templates SET active = ?, updated_at = ? WHERE id = ?`, active, now, id)
+	if err != nil {
+		return Recurrence{}, fmt.Errorf("alterar situação da recorrência: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil || affected == 0 {
+		return Recurrence{}, ErrNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return Recurrence{}, fmt.Errorf("concluir alteração de recorrência: %w", err)
+	}
+	if active {
+		if err := s.EnsureRecurrences(ctx); err != nil {
+			return Recurrence{}, err
+		}
+		fromMonth := maxMonth(recurrence.StartMonth, currentMonth())
+		toMonth := addMonths(currentMonth(), 11)
+		if recurrence.EndMonth != nil {
+			toMonth = minMonth(toMonth, *recurrence.EndMonth)
+		}
+		if fromMonth <= toMonth {
+			if err := generateOccurrences(ctx, s.db, recurrence, fromMonth, toMonth); err != nil {
+				return Recurrence{}, err
+			}
+		}
+	}
+	return s.GetRecurrence(ctx, id)
+}
+
+func (s *Store) PreviewRecurrences(ctx context.Context, input RecurrenceInput) ([]RecurrencePreviewItem, error) {
+	if err := s.validateRecurrenceInput(ctx, input); err != nil {
+		return nil, err
+	}
+	items := []RecurrencePreviewItem{}
+	month := maxMonth(input.StartMonth, currentMonth())
+	for len(items) < 6 {
+		if input.EndMonth != "" && month > input.EndMonth {
+			break
+		}
+		items = append(items, RecurrencePreviewItem{Date: clampedDate(month, input.DayOfMonth), AmountCents: input.ExpectedAmountCents})
+		month = addMonths(month, 1)
+	}
+	return items, nil
+}
+
+func (s *Store) FindDuplicateRecurrences(ctx context.Context, input RecurrenceInput) ([]Recurrence, error) {
+	if err := s.validateRecurrenceInput(ctx, input); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT `+recurrenceColumns+`
+		FROM recurrence_templates
+		WHERE active = 1
+			AND origin_code = ? AND type = ? AND category_id = ? AND day_of_month = ? AND expected_amount_cents = ?
+			AND COALESCE(end_month, '9999-12') >= ?
+			AND (? = '' OR start_month <= ?)
+		ORDER BY start_month`,
+		strings.ToLower(strings.TrimSpace(input.OriginCode)), strings.ToLower(strings.TrimSpace(input.Type)), input.CategoryID, input.DayOfMonth, input.ExpectedAmountCents, input.StartMonth, input.EndMonth, input.EndMonth,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("verificar recorrências duplicadas: %w", err)
+	}
+	defer rows.Close()
+	items := []Recurrence{}
+	for rows.Next() {
+		item, err := scanRecurrence(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) UpdateRecurrenceModel(ctx context.Context, id string, input RecurrenceInput) (Recurrence, error) {
+	if err := s.validateRecurrenceInput(ctx, input); err != nil {
+		return Recurrence{}, err
+	}
+	existing, err := s.GetRecurrence(ctx, id)
+	if err != nil {
+		return Recurrence{}, err
+	}
+	var endMonth any
+	if input.EndMonth != "" {
+		endMonth = input.EndMonth
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Recurrence{}, fmt.Errorf("iniciar edição de recorrência: %w", err)
+	}
+	defer tx.Rollback()
+
+	result, err := tx.ExecContext(ctx, `
+		UPDATE recurrence_templates
+		SET origin_code = ?, type = ?, description = ?, category_id = ?, expected_amount_cents = ?, day_of_month = ?, start_month = ?, end_month = ?, updated_at = ?
+		WHERE id = ?`,
+		strings.ToLower(strings.TrimSpace(input.OriginCode)), strings.ToLower(strings.TrimSpace(input.Type)), strings.TrimSpace(input.Description), input.CategoryID, input.ExpectedAmountCents, input.DayOfMonth, input.StartMonth, endMonth, now, id,
+	)
+	if err != nil {
+		return Recurrence{}, fmt.Errorf("atualizar modelo: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil || affected == 0 {
+		return Recurrence{}, ErrNotFound
+	}
+
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id, recurrence_month FROM transactions
+		WHERE recurrence_id = ? AND status = 'pending' AND deleted_at IS NULL`, id)
+	if err != nil {
+		return Recurrence{}, err
+	}
+	type occurrence struct {
+		id    string
+		month string
+	}
+	occurrences := []occurrence{}
+	for rows.Next() {
+		var item occurrence
+		if err := rows.Scan(&item.id, &item.month); err != nil {
+			rows.Close()
+			return Recurrence{}, err
+		}
+		occurrences = append(occurrences, item)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return Recurrence{}, err
+	}
+	for _, item := range occurrences {
+		outsidePeriod := item.month < input.StartMonth || (input.EndMonth != "" && item.month > input.EndMonth)
+		if outsidePeriod {
+			if _, err := tx.ExecContext(ctx, `UPDATE transactions SET deleted_at = ?, updated_at = ? WHERE id = ?`, now, now, item.id); err != nil {
+				return Recurrence{}, err
+			}
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE transactions
+			SET origin_code = ?, type = ?, description = ?, category_id = ?, expected_amount_cents = ?, expected_date = ?, updated_at = ?
+			WHERE id = ?`,
+			strings.ToLower(strings.TrimSpace(input.OriginCode)), strings.ToLower(strings.TrimSpace(input.Type)), strings.TrimSpace(input.Description), input.CategoryID, input.ExpectedAmountCents, clampedDate(item.month, input.DayOfMonth), now, item.id,
+		); err != nil {
+			return Recurrence{}, err
+		}
+	}
+
+	updated := Recurrence{
+		ID:                  existing.ID,
+		OriginCode:          strings.ToLower(strings.TrimSpace(input.OriginCode)),
+		Type:                strings.ToLower(strings.TrimSpace(input.Type)),
+		Description:         strings.TrimSpace(input.Description),
+		CategoryID:          input.CategoryID,
+		ExpectedAmountCents: input.ExpectedAmountCents,
+		DayOfMonth:          input.DayOfMonth,
+		StartMonth:          input.StartMonth,
+		Active:              existing.Active,
+		CreatedAt:           existing.CreatedAt,
+		UpdatedAt:           now,
+	}
+	if input.EndMonth != "" {
+		updated.EndMonth = &input.EndMonth
+	}
+	if existing.Active {
+		horizonEnd := addMonths(input.StartMonth, 11)
+		if input.EndMonth != "" {
+			horizonEnd = minMonth(horizonEnd, input.EndMonth)
+		}
+		if input.StartMonth <= horizonEnd {
+			if err := generateOccurrences(ctx, tx, updated, input.StartMonth, horizonEnd); err != nil {
+				return Recurrence{}, err
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return Recurrence{}, fmt.Errorf("concluir edição de recorrência: %w", err)
+	}
+	return s.GetRecurrence(ctx, id)
+}
